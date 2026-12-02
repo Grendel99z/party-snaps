@@ -1,0 +1,51 @@
+# Party Snaps
+
+A tiny shared photo wall for one party — think "Instagram, shrunk to a 2-hour room for 10 friends."
+
+## Product thinking
+
+- **Audience:** the host and up to 10 guests at a single event (e.g. a ROM party). They're in the same room, on their own phones, on the same wifi.
+- **Why it exists:** photos from a party end up scattered across ten camera rolls and a noisy group chat. This gives everyone one private wall to drop photos into and browse, with no app install and no public posting.
+- **Scope (deliberately small):**
+  - **One record:** a photo (image + optional caption + who posted it).
+  - **One shared action:** add a photo.
+  - **One rule:** only signed-in guests can see or add photos. Anyone can add; you can edit the caption of, or delete, only your own.
+- **Not included on purpose:** likes, comments, follows, feeds, public sharing.
+- **Party lifecycle:** the wall is open for adding photos for 2 hours (`PARTY_HOURS`), then becomes view-only. Guests type any name plus a shared password and party code (defaults: `password` and `123`); the 11th new name is turned away.
+
+## Stack (and why)
+
+| Piece | Choice | Why |
+|---|---|---|
+| Server | Node + Express | Simple, one language |
+| Database | SQLite (Node's built-in `node:sqlite`) | One file, no install, plenty for 10 people |
+| Login | Open-ended name + one shared password + shared party code, cookie session | Fits a trusted room of friends; no personal accounts to manage |
+| Photos | Stored on disk, served only to signed-in guests | Photo URLs aren't public |
+| Frontend | Plain HTML/CSS/JS | No build step |
+
+Data model: `party`, `users`, `sessions`, `photos` (see `server.js`).
+
+## Run it locally
+
+Needs Node 22.5+.
+
+```powershell
+npm install
+$env:PARTY_NAME = "ROM Party"   # optional; also PARTY_CODE (default 123) and PARTY_PASSWORD (default password)
+npm start
+```
+
+Open http://localhost:3000. For guests on the same wifi, give them `http://<your-PC-IP>:3000` (find it with `ipconfig`; Windows may ask to allow Node through the firewall) and the party code.
+
+Name, code and duration are read only when the database is first created. To start a new party: `npm run reset`, then `npm start` again.
+
+## Permissions summary
+
+| Action | Who |
+|---|---|
+| Join / sign back in | Anyone with the password + party code (max 10 names). Reusing a name signs you back in as that person, so this assumes friends who trust each other |
+| View wall / photo files | Signed-in guests |
+| Add photo | Signed-in guests, while the party is open |
+| Edit caption / delete | The guest who posted it |
+
+Limits: 8 MB per photo, JPG/PNG/WebP/GIF (type checked by file contents), photos are shrunk to 1600px in the browser before upload. Local/LAN use only — it speaks plain HTTP, so don't expose it to the internet as is.

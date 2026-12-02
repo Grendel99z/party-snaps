@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Party Snaps</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1 id="partyName">Party Snaps</h1>
+  <div id="who" hidden><span id="whoName"></span> · <button id="logout" class="link">Sign out</button></div>
+</header>
+
+<main>
+  <section id="auth" hidden>
+    <p id="partyInfo" class="muted"></p>
+    <form id="authForm">
+      <label>Your name (any name you like) <input name="name" maxlength="24" autocomplete="off" required></label>
+      <label>Password <input name="password" type="password" autocomplete="off" required></label>
+      <label>Party code <input name="code" maxlength="40" autocapitalize="characters" autocomplete="off" required></label>
+      <button type="submit" id="authBtn">Join the party</button>
+      <p id="authErr" class="err" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="wall" hidden>
+    <p id="banner" class="muted"></p>
+    <form id="uploadForm">
+      <label class="pick">📷 Add a photo<input type="file" id="file" accept="image/*" hidden></label>
+      <input id="caption" maxlength="140" placeholder="Caption (optional)">
+      <button type="submit" id="postBtn" disabled>Post</button>
+      <span id="fileName" class="muted"></span>
+    </form>
+    <p id="wallErr" class="err" role="alert"></p>
+    <div id="grid"></div>
+    <p id="empty" class="muted" hidden>No photos yet — be the first!</p>
+  </section>
+</main>
+
+<dialog id="viewer"><img id="viewerImg" alt=""><p id="viewerCap"></p><button id="viewerClose">Close</button></dialog>
+<script src="app.js"></script>
+</body>
+</html>

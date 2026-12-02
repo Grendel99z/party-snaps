@@ -1,0 +1,30 @@
+:root { --bg:#fff7f0; --ink:#2b2230; --muted:#7a6f80; --brand:#e2477b; --card:#fff; --line:#f0dfd6; }
+@media (prefers-color-scheme: dark) { :root { --bg:#1d1822; --ink:#f4eef7; --muted:#a99db0; --card:#2a2332; --line:#3a3144; } }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 16px; border-bottom:1px solid var(--line); }
+h1 { margin:0; font-size:1.25rem; }
+main { max-width:900px; margin:0 auto; padding:16px; }
+.muted { color:var(--muted); font-size:.9rem; }
+.err { color:#d33; min-height:1.2em; margin:6px 0; }
+button, .pick { font:inherit; border:0; border-radius:10px; padding:10px 16px; background:var(--brand); color:#fff; cursor:pointer; }
+button:disabled { opacity:.45; cursor:default; }
+button.link { background:none; color:var(--brand); padding:0 4px; text-decoration:underline; }
+.tabs { display:flex; gap:8px; margin-bottom:12px; }
+.tabs button { background:var(--card); color:var(--ink); border:1px solid var(--line); }
+.tabs button.active { background:var(--brand); color:#fff; border-color:var(--brand); }
+#authForm { display:grid; gap:12px; max-width:380px; }
+label { display:grid; gap:4px; font-size:.9rem; }
+input { font:inherit; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
+#uploadForm { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
+#uploadForm[hidden] { display:none; }
+.pick { display:inline-block; }
+#caption { flex:1; min-width:160px; }
+#grid { columns:2 200px; column-gap:12px; }
+figure { margin:0 0 12px; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; break-inside:avoid; }
+figure img { display:block; width:100%; cursor:zoom-in; }
+figcaption { padding:8px 10px; font-size:.9rem; }
+.mine { padding:0 10px 8px; font-size:.85rem; }
+dialog { border:0; border-radius:12px; padding:12px; max-width:min(95vw,900px); background:var(--card); color:var(--ink); }
+dialog::backdrop { background:rgba(0,0,0,.7); }
+dialog img { max-width:100%; max-height:75vh; display:block; margin:0 auto; }

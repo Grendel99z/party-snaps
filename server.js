@@ -1,0 +1,194 @@
+// Party Snaps — a tiny shared photo wall for one party (max 10 guests).
+// Record: photo. Shared action: add a photo. Rule: only signed-in guests can
+// view the wall or add photos; you can edit/delete only your own.
+import express from 'express';
+import multer from 'multer';
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA = path.join(__dirname, 'data');
+const UPLOADS = path.join(DATA, 'uploads');
+fs.mkdirSync(UPLOADS, { recursive: true });
+
+const PORT = Number(process.env.PORT || 3000);
+const MAX_GUESTS = 10;
+
+// ---------- database ----------
+const db = new DatabaseSync(path.join(DATA, 'party.db'));
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  CREATE TABLE IF NOT EXISTS party (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    name TEXT NOT NULL, code TEXT NOT NULL, password TEXT NOT NULL, closes_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    pass_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS photos (
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+`);
+
+if (!db.prepare('SELECT 1 FROM party').get()) {
+  const hours = Number(process.env.PARTY_HOURS || 2);
+  const code = process.env.PARTY_CODE || '123';
+  db.prepare('INSERT INTO party (id, name, code, password, closes_at) VALUES (1, ?, ?, ?, ?)').run(
+    process.env.PARTY_NAME || 'Our Party', code, process.env.PARTY_PASSWORD || 'password', Date.now() + hours * 3600_000);
+}
+const party = () => db.prepare('SELECT * FROM party WHERE id = 1').get();
+
+// ---------- passwords & sessions ----------
+const safeEq = (a, b) => {
+  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+const readCookie = (req, name) =>
+  (req.headers.cookie || '').split(';').map((c) => c.trim().split('='))
+    .find(([k]) => k === name)?.[1];
+
+function startSession(res, userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)').run(token, userId, Date.now());
+  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 86400}`);
+}
+
+function requireGuest(req, res, next) {
+  const token = readCookie(req, 'sid');
+  const user = token && db.prepare(
+    'SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?').get(token);
+  if (!user) return res.status(401).json({ error: 'Please sign in.' });
+  req.user = user;
+  next();
+}
+
+// crude brute-force guard: 10 auth attempts / 5 min / IP
+const attempts = new Map();
+function throttle(req, res, next) {
+  const now = Date.now(), ip = req.ip;
+  const recent = (attempts.get(ip) || []).filter((t) => now - t < 300_000);
+  if (recent.length >= 10) return res.status(429).json({ error: 'Too many tries. Wait a few minutes.' });
+  res.on('finish', () => { if (res.statusCode >= 400) attempts.set(ip, [...recent, Date.now()]); }); // only failures count
+  next();
+}
+
+// ---------- app ----------
+const app = express();
+app.use(express.json({ limit: '10kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const clean = (s, max) => String(s ?? '').trim().slice(0, max);
+
+app.get('/api/party', (req, res) => {
+  const p = party();
+  res.json({ name: p.name, closesAt: p.closes_at, open: Date.now() < p.closes_at,
+    guests: db.prepare('SELECT COUNT(*) AS n FROM users').get().n, maxGuests: MAX_GUESTS });
+});
+
+// One step for everyone: a name + the shared password + the party code.
+// A new name joins (up to 10 guests); an existing name signs back in.
+app.post('/api/join', throttle, (req, res) => {
+  const name = clean(req.body.name, 24);
+  if (!name) return res.status(400).json({ error: 'Please type your name.' });
+  const p = party();
+  if (!safeEq(clean(req.body.password, 40), p.password) || !safeEq(clean(req.body.code, 40).toUpperCase(), p.code.toUpperCase()))
+    return res.status(403).json({ error: 'Wrong password or party code.' });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    let user = db.prepare('SELECT id, name FROM users WHERE name = ?').get(name);
+    if (!user) {
+      if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n >= MAX_GUESTS) {
+        db.exec('ROLLBACK');
+        return res.status(403).json({ error: `Party is full (${MAX_GUESTS} guests).` });
+      }
+      const { lastInsertRowid } = db.prepare("INSERT INTO users (name, pass_hash, created_at) VALUES (?, '', ?)").run(name, Date.now());
+      user = { id: Number(lastInsertRowid), name };
+    }
+    db.exec('COMMIT');
+    startSession(res, user.id);
+    res.json(user);
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    console.error(e); res.status(500).json({ error: 'Something went wrong.' });
+  }
+});
+
+app.post('/api/logout', (req, res) => {
+  const token = readCookie(req, 'sid');
+  if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  res.setHeader('Set-Cookie', 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  res.json({ ok: true });
+});
+
+app.get('/api/me', requireGuest, (req, res) => res.json(req.user));
+
+// Read: every guest sees every photo.
+app.get('/api/photos', requireGuest, (req, res) => {
+  res.json(db.prepare(`SELECT p.id, p.caption, p.created_at AS createdAt, u.name AS author,
+      (p.user_id = ?) AS mine FROM photos p JOIN users u ON u.id = p.user_id
+      ORDER BY p.created_at DESC, p.id DESC`).all(req.user.id)
+    .map((r) => ({ ...r, mine: !!r.mine })));
+});
+
+// Photo bytes are only served to signed-in guests (not as public static files).
+app.get('/api/photos/:id/file', requireGuest, (req, res) => {
+  const p = db.prepare('SELECT filename FROM photos WHERE id = ?').get(Number(req.params.id));
+  if (!p) return res.sendStatus(404);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.sendFile(path.join(UPLOADS, p.filename));
+});
+
+// Create: any guest can add a photo, while the party is open.
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
+const sniff = (b) =>
+  b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? '.jpg' :
+  b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? '.png' :
+  b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? '.webp' :
+  b.subarray(0, 3).toString() === 'GIF' ? '.gif' : null;
+
+app.post('/api/photos', requireGuest, (req, res) => {
+  if (Date.now() >= party().closes_at) return res.status(403).json({ error: 'The party is over — the wall is view-only now.' });
+  upload.single('photo')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo is over 8 MB.' : 'Upload failed.' });
+    const ext = req.file && sniff(req.file.buffer);
+    if (!ext) return res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
+    const filename = crypto.randomBytes(12).toString('hex') + ext;
+    fs.writeFileSync(path.join(UPLOADS, filename), req.file.buffer);
+    const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')
+      .run(req.user.id, filename, clean(req.body.caption, 140), Date.now());
+    res.status(201).json({ id: Number(lastInsertRowid) });
+  });
+});
+
+// Update / Delete: only the person who posted it.
+const own = (req) => db.prepare('SELECT * FROM photos WHERE id = ? AND user_id = ?').get(Number(req.params.id), req.user.id);
+
+app.patch('/api/photos/:id', requireGuest, (req, res) => {
+  if (!own(req)) return res.status(403).json({ error: 'You can only edit your own photos.' });
+  db.prepare('UPDATE photos SET caption = ? WHERE id = ?').run(clean(req.body.caption, 140), Number(req.params.id));
+  res.json({ ok: true });
+});
+
+app.delete('/api/photos/:id', requireGuest, (req, res) => {
+  const p = own(req);
+  if (!p) return res.status(403).json({ error: 'You can only delete your own photos.' });
+  db.prepare('DELETE FROM photos WHERE id = ?').run(p.id);
+  fs.rmSync(path.join(UPLOADS, p.filename), { force: true });
+  res.json({ ok: true });
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  const p = party();
+  console.log(`\n  ${p.name} — Party Snaps is running`);
+  console.log(`  Open:        http://localhost:${PORT}`);
+  console.log(`  Party code:  ${p.code}   (share this with your guests)`);
+  console.log(`  Password:    ${p.password}`);
+  console.log(`  Closes at:   ${new Date(p.closes_at).toLocaleString()}\n`);
+});
