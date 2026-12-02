@@ -59,7 +59,7 @@ async function show() {
     cards.clear();
     $('grid').replaceChildren();
     $('partyInfo').textContent =
-      `${party.guests} of ${party.maxGuests} guests have joined. Ask the host for the password and party code. Using a name that is already on the wall signs you back in as that person.`;
+      `${party.guests} of ${party.maxGuests} guests have joined. Ask the host for the password and party code. Pick a 4-digit PIN when you join; use the same name and PIN to sign back in.`;
   }
 }
 

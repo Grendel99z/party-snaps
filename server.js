@@ -79,6 +79,17 @@ function requireGuest(req, res, next) {
   next();
 }
 
+// Guest PIN: 4 digits, stored as salt:scrypt hash. It stops one guest signing in as another.
+const PIN_RE = /^[0-9]{4}$/;
+const hashPin = (pin) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `${salt}:${crypto.scryptSync(pin, salt, 32).toString('hex')}`;
+};
+const checkPin = (pin, stored) => {
+  const [salt, hash] = stored.split(':');
+  return safeEq(crypto.scryptSync(pin, salt, 32).toString('hex'), hash);
+};
+
 // crude brute-force guard: 10 auth attempts / 5 min / IP
 const attempts = new Map();
 function throttle(req, res, next) {
@@ -113,8 +124,8 @@ app.get('/api/party', (req, res) => {
   });
 });
 
-// One step for everyone: a name + the shared password + the party code.
-// A new name joins (up to 10 guests); an existing name signs back in.
+// One step for everyone: a name + a 4-digit PIN + the shared password + the party code.
+// A new name joins (up to 10 guests) and sets its PIN; an existing name signs back in with the same PIN.
 app.post('/api/join', throttle, (req, res) => {
   const body = req.body ?? {};
   const name = clean(body.name, 24);
@@ -122,6 +133,8 @@ app.post('/api/join', throttle, (req, res) => {
   // Trim the typed values (phone keyboards add trailing spaces); no cut-off. Absurdly long input is just a wrong password.
   const password = String(body.password ?? ''),
     code = String(body.code ?? '');
+  const pin = String(body.pin ?? '').trim();
+  if (!PIN_RE.test(pin)) return res.status(400).json({ error: 'Please choose a 4-digit PIN.' });
   const p = party();
   if (
     password.length > 200 ||
@@ -132,20 +145,28 @@ app.post('/api/join', throttle, (req, res) => {
     return res.status(403).json({ error: 'Wrong password or party code.' });
   try {
     db.exec('BEGIN IMMEDIATE');
-    let user = db.prepare('SELECT id, name FROM users WHERE name = ?').get(name);
+    let user = db.prepare('SELECT id, name, pass_hash FROM users WHERE name = ?').get(name);
+    if (user && user.pass_hash && !checkPin(pin, user.pass_hash)) {
+      db.exec('ROLLBACK');
+      return res.status(403).json({ error: 'That name is taken and the PIN does not match.' });
+    }
+    if (user && !user.pass_hash) {
+      // Guest created before PINs existed: the first sign-in claims the name.
+      db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPin(pin), user.id);
+    }
     if (!user) {
       if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n >= MAX_GUESTS) {
         db.exec('ROLLBACK');
         return res.status(403).json({ error: `Party is full (${MAX_GUESTS} guests).` });
       }
       const { lastInsertRowid } = db
-        .prepare("INSERT INTO users (name, pass_hash, created_at) VALUES (?, '', ?)")
-        .run(name, Date.now());
+        .prepare('INSERT INTO users (name, pass_hash, created_at) VALUES (?, ?, ?)')
+        .run(name, hashPin(pin), Date.now());
       user = { id: Number(lastInsertRowid), name };
     }
     db.exec('COMMIT');
     startSession(res, user.id);
-    res.json(user);
+    res.json({ id: user.id, name: user.name });
   } catch (e) {
     try {
       db.exec('ROLLBACK');
