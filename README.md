@@ -2,6 +2,10 @@
 
 A tiny shared photo wall for one party — think "Instagram, shrunk to a 2-hour room for 10 friends."
 
+![Party Snaps demo](docs/demo.gif)
+
+_Demo: join with the shared password, post photos, and watch the leaderboard change. Guests only see Edit/Delete on their own photos._
+
 ## Product thinking
 
 - **Audience:** the host and up to 10 guests at a single event (e.g. a ROM party). They're in the same room, on their own phones, on the same wifi.
@@ -38,7 +42,7 @@ npm start
 
 Open http://localhost:3000. For guests on the same wifi, give them `http://<your-PC-IP>:3000` (find it with `ipconfig`; Windows may ask to allow Node through the firewall) and the party code.
 
-Name, code and duration are read only when the database is first created. To start a new party: `npm run reset`, then `npm start` again.
+Set `DATA_DIR` to run a second, separate party alongside the first. Name, code and duration are read only when the database is first created. To start a new party: `npm run reset`, then `npm start` again.
 
 ## Permissions summary
 
