@@ -42,7 +42,7 @@ npm start
 
 Open http://localhost:3000. For guests on the same wifi, give them `http://<your-PC-IP>:3000` (find it with `ipconfig`; Windows may ask to allow Node through the firewall) and the party code.
 
-Set `DATA_DIR` to run a second, separate party alongside the first. Name, code and duration are read only when the database is first created. To start a new party: `npm run reset`, then `npm start` again.
+Set `DATA_DIR` to run a second, separate party alongside the first. Name, code and duration are read only when the database is first created. To start a new party: stop the server, run `npm run reset`, then `npm start` again. Reset clears the folder that `DATA_DIR` points to (or `./data` if it isn't set), so run it with the same `DATA_DIR` as that party. It refuses to run while the server is up, so stop the server first.
 
 ## Permissions summary
 
