@@ -26,13 +26,14 @@ _Demo: join with the shared password, post photos, and watch the leaderboard cha
 | Database | SQLite (Node's built-in `node:sqlite`) | One file, no install, plenty for 10 people |
 | Login | Open-ended name + one shared password + shared party code, cookie session | Fits a trusted room of friends; no personal accounts to manage |
 | Photos | Stored on disk, served only to signed-in guests | Photo URLs aren't public |
+| Photo cleanup | [`sharp`](https://sharp.pixelplumbing.com/) (native image library, installed by `npm install`) | Re-encodes every upload on the server to drop EXIF/GPS location data, and rejects files that don't decode |
 | Frontend | Plain HTML/CSS/JS | No build step |
 
 Data model: `party`, `users`, `sessions`, `photos` (see `server.js`).
 
 ## Run it locally
 
-Needs Node 22.5+.
+Needs Node 22.5+. If you already have an older copy, run `npm install` after pulling: `sharp` is a new dependency.
 
 ```powershell
 npm install
@@ -42,7 +43,7 @@ npm start
 
 Open http://localhost:3000. For guests on the same wifi, give them `http://<your-PC-IP>:3000` (find it with `ipconfig`; Windows may ask to allow Node through the firewall) and the party code.
 
-Set `DATA_DIR` to run a second, separate party alongside the first. Name, code and duration are read only when the database is first created. To start a new party: `npm run reset`, then `npm start` again.
+Set `DATA_DIR` to run a second, separate party alongside the first. Name, code and duration are read only when the database is first created. To start a new party: stop the server first, then run `npm run reset`, then `npm start` again. Reset deletes only the party's database and photos (`party.db`, its `-wal`/`-shm` files and `uploads/`) in the folder `DATA_DIR` points to (or `./data` if it isn't set), so run it with the same `DATA_DIR` as that party. Other files in that folder are left alone. Reset can't reliably tell whether the server is still running, so always stop it before resetting.
 
 ## Permissions summary
 
@@ -54,4 +55,4 @@ Set `DATA_DIR` to run a second, separate party alongside the first. Name, code a
 | See the leaderboard | Signed-in guests |
 | Edit caption / delete | The guest who posted it |
 
-Limits: 8 MB per photo, JPG/PNG/WebP/GIF (type checked by file contents), photos are shrunk to 1600px in the browser before upload. Local/LAN use only — it speaks plain HTTP, so don't expose it to the internet as is.
+Limits: 8 MB per photo, JPG/PNG/WebP/GIF (type checked by file contents), photos are shrunk to 1600px in the browser before upload. The server re-encodes every photo in its own format (JPG, PNG, WebP, GIF) to remove location and other metadata, so guests' photos never reveal where they were taken. Local/LAN use only — it speaks plain HTTP, so don't expose it to the internet as is.
