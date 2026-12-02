@@ -98,10 +98,10 @@ app.get('/api/party', (req, res) => {
 app.post('/api/join', throttle, (req, res) => {
   const name = clean(req.body.name, 24);
   if (!name) return res.status(400).json({ error: 'Please type your name.' });
-  // Compare exactly as typed (no trim or cut-off); absurdly long input is just a wrong password.
+  // Trim the typed values (phone keyboards add trailing spaces); no cut-off. Absurdly long input is just a wrong password.
   const password = String(req.body.password ?? ''), code = String(req.body.code ?? '');
   const p = party();
-  if (password.length > 200 || code.length > 200 || !safeEq(password, p.password) || !safeEq(code.toUpperCase(), p.code.toUpperCase()))
+  if (password.length > 200 || code.length > 200 || !safeEq(password.trim(), p.password) || !safeEq(code.trim().toUpperCase(), p.code.toUpperCase()))
     return res.status(403).json({ error: 'Wrong password or party code.' });
   try {
     db.exec('BEGIN IMMEDIATE');

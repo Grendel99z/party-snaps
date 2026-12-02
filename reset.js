@@ -1,9 +1,13 @@
-// Wipes the database and photos (the DATA_DIR folder, or ./data) so you can start a fresh party.
+// Wipes the party database and photos so you can start a fresh party.
+// Only removes what the app creates in DATA_DIR (or ./data); any other files there are left alone.
 import fs from 'node:fs';
-import { DATA_DIR } from './config.js';
+import { DATA_DIR, DB_PATH, UPLOADS_DIR } from './config.js';
 
+console.log(`Clearing party data in ${DATA_DIR}`);
 try {
-  fs.rmSync(DATA_DIR, { recursive: true, force: true });
+  for (const target of [DB_PATH, `${DB_PATH}-wal`, `${DB_PATH}-shm`, UPLOADS_DIR]) {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
 } catch (err) {
   if (err.code === 'EPERM' || err.code === 'EBUSY') {
     console.error(`Could not clear ${DATA_DIR}: the party database is in use. Stop the server first (Ctrl+C), then run "npm run reset" again.`);
