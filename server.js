@@ -3,6 +3,7 @@
 // view the wall or add photos; you can edit/delete only your own.
 import express from 'express';
 import multer from 'multer';
+import sharp from 'sharp';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -85,7 +86,10 @@ const app = express();
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-const clean = (s, max) => String(s ?? '').trim().slice(0, max);
+const clean = (s, max) => {
+  if (typeof s === 'number' && Number.isFinite(s)) s = String(s); // JSON clients may send numbers
+  return typeof s === 'string' ? s.trim().slice(0, max) : '';
+};
 
 app.get('/api/party', (req, res) => {
   const p = party();
@@ -96,10 +100,11 @@ app.get('/api/party', (req, res) => {
 // One step for everyone: a name + the shared password + the party code.
 // A new name joins (up to 10 guests); an existing name signs back in.
 app.post('/api/join', throttle, (req, res) => {
-  const name = clean(req.body.name, 24);
+  const body = req.body ?? {};
+  const name = clean(body.name, 24);
   if (!name) return res.status(400).json({ error: 'Please type your name.' });
   // Trim the typed values (phone keyboards add trailing spaces); no cut-off. Absurdly long input is just a wrong password.
-  const password = String(req.body.password ?? ''), code = String(req.body.code ?? '');
+  const password = String(body.password ?? ''), code = String(body.code ?? '');
   const p = party();
   if (password.length > 200 || code.length > 200 || !safeEq(password.trim(), p.password) || !safeEq(code.trim().toUpperCase(), p.code.toUpperCase()))
     return res.status(403).json({ error: 'Wrong password or party code.' });
@@ -164,19 +169,59 @@ const sniff = (b) =>
   b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? '.png' :
   b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? '.webp' :
   b.subarray(0, 3).toString() === 'GIF' ? '.gif' : null;
+// Re-encode in the same format (GIF/WebP keep every frame, up to MAX_FRAMES). Output has no EXIF/GPS/XMP:
+// sharp drops metadata by default, and rotate() bakes EXIF orientation into the pixels.
+// limitInputPixels refuses huge images (e.g. a 16000x16000 PNG) before their pixels are decoded.
+// Throws if the bytes do not decode or are too big; the caller decides which errors are a 400.
+const MAX_FRAMES = 200;
+const reencode = async (buf, ext) => {
+  const { pages = 1 } = await sharp(buf, { limitInputPixels: 40_000_000 }).metadata();
+  if (pages > MAX_FRAMES) throw Object.assign(new Error('Too many frames'), { tooManyFrames: true });
+  const img = sharp(buf, { limitInputPixels: 40_000_000, animated: true }).rotate();
+  return ext === '.jpg' ? img.jpeg({ quality: 85 }).toBuffer()
+    : ext === '.png' ? img.png().toBuffer()
+    : ext === '.webp' ? img.webp({ quality: 85 }).toBuffer()
+    : img.gif().toBuffer();
+};
+// sharp's messages for input it cannot decode or that exceeds limitInputPixels.
+const BAD_INPUT = /^Input (buffer|image) /;
 
-app.post('/api/photos', requireGuest, (req, res) => {
+app.post('/api/photos', requireGuest, async (req, res) => {
   if (Date.now() >= party().closes_at) return res.status(403).json({ error: 'The party is over — the wall is view-only now.' });
-  upload.single('photo')(req, res, (err) => {
-    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo is over 8 MB.' : 'Upload failed.' });
-    const ext = req.file && sniff(req.file.buffer);
-    if (!ext) return res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
-    const filename = crypto.randomBytes(12).toString('hex') + ext;
-    fs.writeFileSync(path.join(UPLOADS_DIR, filename), req.file.buffer);
-    const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')
-      .run(req.user.id, filename, clean(req.body.caption, 140), Date.now());
-    res.status(201).json({ id: Number(lastInsertRowid) });
-  });
+  try {
+    await new Promise((resolve, reject) => upload.single('photo')(req, res, (err) => (err ? reject(err) : resolve())));
+  } catch (err) {
+    return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo is over 8 MB.' : 'Upload failed.' });
+  }
+  // The party may have closed while this upload was in flight.
+  if (Date.now() >= party().closes_at) return res.status(403).json({ error: 'The party is over — the wall is view-only now.' });
+  const ext = req.file && sniff(req.file.buffer);
+  const bad = () => res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
+  if (!ext) return bad();
+  let photo;
+  try {
+    photo = await reencode(req.file.buffer, ext);
+  } catch (err) {
+    console.error('Photo re-encode failed:', err.message);
+    if (err.tooManyFrames) return res.status(400).json({ error: `Animation has more than ${MAX_FRAMES} frames.` });
+    if (err.message === 'Input image exceeds pixel limit') {
+      return res.status(400).json({ error: 'Photo is too big (over 40 megapixels).' });
+    }
+    if (BAD_INPUT.test(err.message)) return bad(); // bytes that do not decode
+    throw err; // anything else is a server problem: the error middleware answers 500
+  }
+  if (photo.length > 8 * 1024 * 1024) return res.status(400).json({ error: 'Photo is over 8 MB.' });
+  const body = req.body ?? {};
+  const filename = crypto.randomBytes(12).toString('hex') + ext;
+  const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')
+    .run(req.user.id, filename, clean(body.caption, 140), Date.now());
+  try {
+    fs.writeFileSync(path.join(UPLOADS_DIR, filename), photo);
+  } catch (err) {
+    db.prepare('DELETE FROM photos WHERE id = ?').run(Number(lastInsertRowid)); // no row without a file
+    throw err;
+  }
+  res.status(201).json({ id: Number(lastInsertRowid) });
 });
 
 // Update / Delete: only the person who posted it.
@@ -184,7 +229,9 @@ const own = (req) => db.prepare('SELECT * FROM photos WHERE id = ? AND user_id =
 
 app.patch('/api/photos/:id', requireGuest, (req, res) => {
   if (!own(req)) return res.status(403).json({ error: 'You can only edit your own photos.' });
-  db.prepare('UPDATE photos SET caption = ? WHERE id = ?').run(clean(req.body.caption, 140), Number(req.params.id));
+  const body = req.body ?? {};
+  if (typeof body.caption !== 'string') return res.status(400).json({ error: 'Please send a caption.' });
+  db.prepare('UPDATE photos SET caption = ? WHERE id = ?').run(clean(body.caption, 140), Number(req.params.id));
   res.json({ ok: true });
 });
 
@@ -194,6 +241,15 @@ app.delete('/api/photos/:id', requireGuest, (req, res) => {
   db.prepare('DELETE FROM photos WHERE id = ?').run(p.id);
   fs.rmSync(path.join(UPLOADS_DIR, p.filename), { force: true });
   res.json({ ok: true });
+});
+
+// Last stop for anything that throws: log it server-side, send a generic JSON error (no stack trace).
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const client = err.status >= 400 && err.status < 500; // e.g. malformed JSON body
+  if (!client) console.error(err);
+  const msg = !client ? 'Something went wrong.' : err.status === 413 ? 'Request too large.' : 'Bad request.';
+  res.status(client ? err.status : 500).json({ error: msg });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
