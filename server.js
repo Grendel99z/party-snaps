@@ -115,7 +115,7 @@ app.post('/api/join', throttle, (req, res) => {
     startSession(res, user.id);
     res.json(user);
   } catch (e) {
-    try { db.exec('ROLLBACK'); } catch {}
+    try { db.exec('ROLLBACK'); } catch { /* no active transaction to roll back */ }
     console.error(e); res.status(500).json({ error: 'Something went wrong.' });
   }
 });
