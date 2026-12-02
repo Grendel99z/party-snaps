@@ -17,6 +17,17 @@
         <p id="partyInfo" class="muted"></p>
         <form id="authForm">
           <label>Your name (any name you like) <input name="name" maxlength="24" autocomplete="off" required /></label>
+          <label
+            >Your 4-digit PIN (new here? pick one. Back again? enter it)
+            <input
+              name="pin"
+              type="password"
+              inputmode="numeric"
+              pattern="[0-9]{4}"
+              maxlength="4"
+              autocomplete="off"
+              required
+          /></label>
           <label>Password <input name="password" type="password" autocomplete="off" required /></label>
           <label
             >Party code <input name="code" maxlength="40" autocapitalize="characters" autocomplete="off" required

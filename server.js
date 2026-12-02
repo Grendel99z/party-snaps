@@ -79,6 +79,21 @@ function requireGuest(req, res, next) {
   next();
 }
 
+// Guest PIN: 4 digits, stored as salt:scrypt hash. It stops one guest signing in as another.
+const PIN_RE = /^[0-9]{4}$/;
+const scrypt = (pin, salt) =>
+  new Promise((resolve, reject) =>
+    crypto.scrypt(pin, salt, 32, (err, key) => (err ? reject(err) : resolve(key.toString('hex')))),
+  );
+const hashPin = async (pin) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `${salt}:${await scrypt(pin, salt)}`;
+};
+const checkPin = async (pin, stored) => {
+  const [salt, hash] = stored.split(':');
+  return safeEq(await scrypt(pin, salt), hash);
+};
+
 // crude brute-force guard: 10 auth attempts / 5 min / IP
 const attempts = new Map();
 function throttle(req, res, next) {
@@ -86,9 +101,15 @@ function throttle(req, res, next) {
     ip = req.ip;
   const recent = (attempts.get(ip) || []).filter((t) => now - t < 300_000);
   if (recent.length >= 10) return res.status(429).json({ error: 'Too many tries. Wait a few minutes.' });
+  const mark = Date.now();
+  attempts.set(ip, [...recent, mark]); // counted up front so parallel bursts can't slip past
   res.on('finish', () => {
-    if (res.statusCode >= 400) attempts.set(ip, [...recent, Date.now()]);
-  }); // only failures count
+    if (res.statusCode < 400)
+      attempts.set(
+        ip,
+        (attempts.get(ip) || []).filter((t) => t !== mark),
+      ); // only failures count
+  });
   next();
 }
 
@@ -113,15 +134,17 @@ app.get('/api/party', (req, res) => {
   });
 });
 
-// One step for everyone: a name + the shared password + the party code.
-// A new name joins (up to 10 guests); an existing name signs back in.
-app.post('/api/join', throttle, (req, res) => {
+// One step for everyone: a name + a 4-digit PIN + the shared password + the party code.
+// A new name joins (up to 10 guests) and sets its PIN; an existing name signs back in with the same PIN.
+app.post('/api/join', throttle, async (req, res) => {
   const body = req.body ?? {};
   const name = clean(body.name, 24);
   if (!name) return res.status(400).json({ error: 'Please type your name.' });
   // Trim the typed values (phone keyboards add trailing spaces); no cut-off. Absurdly long input is just a wrong password.
   const password = String(body.password ?? ''),
     code = String(body.code ?? '');
+  const pin = String(body.pin ?? '').trim();
+  if (!PIN_RE.test(pin)) return res.status(400).json({ error: 'Please choose a 4-digit PIN.' });
   const p = party();
   if (
     password.length > 200 ||
@@ -131,21 +154,33 @@ app.post('/api/join', throttle, (req, res) => {
   )
     return res.status(403).json({ error: 'Wrong password or party code.' });
   try {
-    db.exec('BEGIN IMMEDIATE');
-    let user = db.prepare('SELECT id, name FROM users WHERE name = ?').get(name);
-    if (!user) {
-      if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n >= MAX_GUESTS) {
-        db.exec('ROLLBACK');
-        return res.status(403).json({ error: `Party is full (${MAX_GUESTS} guests).` });
-      }
-      const { lastInsertRowid } = db
-        .prepare("INSERT INTO users (name, pass_hash, created_at) VALUES (?, '', ?)")
-        .run(name, Date.now());
-      user = { id: Number(lastInsertRowid), name };
+    // Hash/verify first (async, off the event loop), then a short synchronous transaction.
+    const existing = db.prepare('SELECT id, name, pass_hash FROM users WHERE name = ? COLLATE NOCASE').get(name);
+    if (existing) {
+      if (!existing.pass_hash)
+        return res.status(403).json({ error: 'That name predates PINs. Please join under a different name.' });
+      if (!(await checkPin(pin, existing.pass_hash)))
+        return res.status(403).json({ error: 'That name is taken and the PIN does not match.' });
+      startSession(res, existing.id);
+      return res.json({ id: existing.id, name: existing.name });
     }
+    const newHash = await hashPin(pin);
+    db.exec('BEGIN IMMEDIATE');
+    if (db.prepare('SELECT 1 FROM users WHERE name = ? COLLATE NOCASE').get(name)) {
+      db.exec('ROLLBACK');
+      return res.status(403).json({ error: 'That name is taken. Please try signing in again.' });
+    }
+    if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n >= MAX_GUESTS) {
+      db.exec('ROLLBACK');
+      return res.status(403).json({ error: `Party is full (${MAX_GUESTS} guests).` });
+    }
+    const { lastInsertRowid } = db
+      .prepare('INSERT INTO users (name, pass_hash, created_at) VALUES (?, ?, ?)')
+      .run(name, newHash, Date.now());
     db.exec('COMMIT');
-    startSession(res, user.id);
-    res.json(user);
+    const id = Number(lastInsertRowid);
+    startSession(res, id);
+    res.json({ id, name });
   } catch (e) {
     try {
       db.exec('ROLLBACK');
