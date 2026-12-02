@@ -3,6 +3,11 @@ const POLL_MS = 10000;
 let me = null, party = null, pollTimer = null;
 let photosReq = null, pollFails = 0, uploading = false;
 const cards = new Map(); // photo id -> <figure>, so the wall is updated in place
+// Our own changes win over a poll that was already in flight when we made them.
+// Each entry is dropped once a fresh response no longer lists the photo (deleted)
+// or agrees with the caption (edited).
+const deletedIds = new Set(), localCaption = new Map();
+let msgTimer = null;
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
@@ -118,10 +123,22 @@ function loadPhotos() {
   return photosReq;
 }
 
+// After our own change: wait out any poll already in flight (it may predate the
+// change), then fetch fresh data.
+async function refreshAfterChange() {
+  if (photosReq) await photosReq;
+  return loadPhotos();
+}
+
 // Update the wall by photo id: keep existing cards (so keyboard focus survives),
 // add new ones, remove deleted ones.
-function renderGrid(photos) {
+function renderGrid(fresh) {
   const grid = $('grid');
+  for (const id of [...deletedIds]) if (!fresh.some((p) => p.id === id)) deletedIds.delete(id);
+  for (const [id, cap] of [...localCaption]) if (!fresh.some((p) => p.id === id && p.caption === cap)) localCaption.delete(id);
+  const photos = fresh
+    .filter((p) => !deletedIds.has(p.id))
+    .map((p) => (localCaption.has(p.id) ? { ...p, caption: localCaption.get(p.id) } : p));
   const ids = new Set(photos.map((p) => p.id));
   for (const [id, el] of cards) if (!ids.has(id)) { el.remove(); cards.delete(id); }
   photos.forEach((p, i) => {
@@ -177,19 +194,23 @@ function card(p) {
       try {
         const caption = input.value.trim();
         await api(`/api/photos/${el.photo.id}`, jsonOpts('PATCH', { caption }));
+        localCaption.set(el.photo.id, caption);
         paint(el, { ...el.photo, caption });
         editor.hidden = true; ed.focus();
+        await refreshAfterChange();
       } catch (err) { $('wallErr').textContent = err.message; }
       finally { save.disabled = false; }
     };
     del.onclick = async () => {
       if (!confirm('Delete this photo for everyone?')) return;
       try {
-        await api(`/api/photos/${el.photo.id}`, { method: 'DELETE' });
-        cards.delete(el.photo.id); el.remove();
+        const id = el.photo.id;
+        await api(`/api/photos/${id}`, { method: 'DELETE' });
+        deletedIds.add(id);
+        cards.delete(id); el.remove();
         $('empty').hidden = cards.size > 0;
         $('grid').focus();
-        loadPhotos();
+        await refreshAfterChange();
       } catch (err) { $('wallErr').textContent = err.message; }
     };
     bar.append(ed, del);
@@ -218,10 +239,18 @@ function shrink(file, max = 1600) {
   });
 }
 
-$('file').onchange = () => {
+// Show what is picked: file name, or count plus the one-caption note for batches.
+function updateSelection() {
   const files = $('file').files;
   $('fileName').textContent = files.length > 1 ? `${files.length} photos selected` : files[0]?.name || '';
+  $('batchHint').hidden = files.length < 2;
+  $('batchHint').textContent = `This caption will be used for all ${files.length} photos.`;
   $('postBtn').disabled = uploading || !files.length;
+}
+
+$('file').onchange = () => {
+  clearTimeout(msgTimer); $('uploadMsg').textContent = ''; // a new pick clears the last "Posted!"
+  updateSelection();
 };
 
 function setUploading(on) {
@@ -237,6 +266,7 @@ $('uploadForm').onsubmit = async (e) => {
   const files = Array.from($('file').files);
   if (uploading || !files.length) return;
   setUploading(true);
+  clearTimeout(msgTimer);
   $('wallErr').textContent = ''; $('uploadMsg').textContent = '';
   let done = 0;
   try {
@@ -247,18 +277,20 @@ $('uploadForm').onsubmit = async (e) => {
       fd.append('photo', await shrink(f), 'photo.jpg');
       await api('/api/photos', { method: 'POST', body: fd });
       done++;
+      await refreshAfterChange(); // the wall and leaderboard move with each photo
     }
     $('uploadMsg').textContent = done === 1 ? 'Posted!' : `Posted ${done} photos!`;
-    e.target.reset(); $('fileName').textContent = '';
+    msgTimer = setTimeout(() => { $('uploadMsg').textContent = ''; }, 4000);
+    e.target.reset();
   } catch (err) {
     $('wallErr').textContent = (done ? `Posted ${done} of ${files.length}. ` : '') + err.message;
-    $('file').value = ''; $('fileName').textContent = ''; // pick the rest again; the caption stays
+    $('file').value = ''; // pick the rest again; the caption stays
     $('uploadMsg').textContent = '';
   } finally {
     setUploading(false);
+    updateSelection();
     $('file').focus();
   }
-  if (done) { if (photosReq) await photosReq; loadPhotos(); }
 };
 
 $('viewerClose').onclick = () => $('viewer').close();
