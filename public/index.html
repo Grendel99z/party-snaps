@@ -24,21 +24,29 @@
     </form>
   </section>
 
+  <section id="down" hidden>
+    <p class="err">Can't reach the party. Check the wifi, then try again.</p>
+    <button type="button" id="retry">Retry</button>
+  </section>
+
   <section id="wall" hidden>
     <p id="banner" class="muted"></p>
     <form id="uploadForm">
-      <label class="pick">📷 Add a photo<input type="file" id="file" accept="image/*" hidden></label>
-      <input id="caption" maxlength="140" placeholder="Caption (optional)">
+      <label class="pick">📷 Add photos<input type="file" id="file" accept="image/*" multiple class="sr-only"></label>
+      <input id="caption" maxlength="140" placeholder="Caption (optional)" aria-label="Caption">
       <button type="submit" id="postBtn" disabled>Post</button>
       <span id="fileName" class="muted"></span>
     </form>
+    <p id="batchHint" class="muted" hidden></p>
+    <p id="uploadMsg" class="muted" role="status" aria-live="polite"></p>
     <section id="board">
       <h2>🏆 Leaderboard</h2>
       <p class="muted">Most photos wins. Top 3 take the prizes!</p>
       <ol id="boardList"></ol>
     </section>
     <p id="wallErr" class="err" role="alert"></p>
-    <div id="grid"></div>
+    <p id="offline" class="err" role="status" hidden>Can't reach the party, retrying...</p>
+    <div id="grid" tabindex="-1"></div>
     <p id="empty" class="muted" hidden>No photos yet — be the first!</p>
   </section>
 </main>
