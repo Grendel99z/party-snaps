@@ -84,7 +84,10 @@ const app = express();
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-const clean = (s, max) => typeof s === 'string' ? s.trim().slice(0, max) : '';
+const clean = (s, max) => {
+  if (typeof s === 'number' && Number.isFinite(s)) s = String(s); // JSON clients may send numbers
+  return typeof s === 'string' ? s.trim().slice(0, max) : '';
+};
 
 app.get('/api/party', (req, res) => {
   const p = party();
@@ -170,6 +173,8 @@ app.post('/api/photos', requireGuest, async (req, res) => {
   } catch (err) {
     return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo is over 8 MB.' : 'Upload failed.' });
   }
+  // The party may have closed while this upload was in flight.
+  if (Date.now() >= party().closes_at) return res.status(403).json({ error: 'The party is over — the wall is view-only now.' });
   const ext = req.file && sniff(req.file.buffer);
   if (!ext) return res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
   const body = req.body ?? {};
@@ -190,7 +195,9 @@ const own = (req) => db.prepare('SELECT * FROM photos WHERE id = ? AND user_id =
 
 app.patch('/api/photos/:id', requireGuest, (req, res) => {
   if (!own(req)) return res.status(403).json({ error: 'You can only edit your own photos.' });
-  db.prepare('UPDATE photos SET caption = ? WHERE id = ?').run(clean((req.body ?? {}).caption, 140), Number(req.params.id));
+  const body = req.body ?? {};
+  if (typeof body.caption !== 'string') return res.status(400).json({ error: 'Please send a caption.' });
+  db.prepare('UPDATE photos SET caption = ? WHERE id = ?').run(clean(body.caption, 140), Number(req.params.id));
   res.json({ ok: true });
 });
 
@@ -207,7 +214,8 @@ app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const client = err.status >= 400 && err.status < 500; // e.g. malformed JSON body
   if (!client) console.error(err);
-  res.status(client ? err.status : 500).json({ error: client ? 'Bad request.' : 'Something went wrong.' });
+  const msg = !client ? 'Something went wrong.' : err.status === 413 ? 'Request too large.' : 'Bad request.';
+  res.status(client ? err.status : 500).json({ error: msg });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
