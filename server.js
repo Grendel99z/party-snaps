@@ -129,6 +129,15 @@ app.post('/api/logout', (req, res) => {
 
 app.get('/api/me', requireGuest, (req, res) => res.json(req.user));
 
+// Leaderboard: guests ranked by number of photos posted. Ties go to whoever
+// reached their count first (earliest latest-upload). Top 3 win prizes.
+app.get('/api/leaderboard', requireGuest, (req, res) => {
+  const rows = db.prepare(`SELECT u.name, COUNT(p.id) AS photos, MAX(p.created_at) AS lastAt
+      FROM users u JOIN photos p ON p.user_id = u.id GROUP BY u.id
+      ORDER BY photos DESC, lastAt ASC, u.name`).all();
+  res.json(rows.map((r, i) => ({ rank: i + 1, name: r.name, photos: r.photos, prize: i < 3 })));
+});
+
 // Read: every guest sees every photo.
 app.get('/api/photos', requireGuest, (req, res) => {
   res.json(db.prepare(`SELECT p.id, p.caption, p.created_at AS createdAt, u.name AS author,

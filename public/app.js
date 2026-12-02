@@ -54,8 +54,28 @@ function ago(ts) {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ago`;
 }
 
+const PRIZES = ['🥇 1st prize', '🥈 2nd prize', '🥉 3rd prize'];
+
+async function loadBoard() {
+  const rows = await api('/api/leaderboard');
+  $('boardList').replaceChildren(...(rows.length ? rows : [{ empty: true }]).map((r) => {
+    const li = document.createElement('li');
+    if (r.empty) { li.textContent = 'No photos yet — the first upload takes the lead!'; li.className = 'muted'; return li; }
+    if (r.prize) li.className = 'prize';
+    if (me && r.name === me.name) li.classList.add('me');
+    const who = document.createElement('span');
+    who.textContent = `${r.rank}. ${r.name}${me && r.name === me.name ? ' (you)' : ''}`;
+    const tag = document.createElement('span'); tag.className = 'tag';
+    tag.textContent = r.prize ? PRIZES[r.rank - 1] : '';
+    const n = document.createElement('b'); n.textContent = `${r.photos} photo${r.photos === 1 ? '' : 's'}`;
+    li.append(who, tag, n);
+    return li;
+  }));
+}
+
 async function loadPhotos() {
   try {
+    loadBoard().catch(() => {});
     const photos = await api('/api/photos');
     const grid = $('grid');
     grid.replaceChildren(...photos.map(card));

@@ -28,3 +28,11 @@ figcaption { padding:8px 10px; font-size:.9rem; }
 dialog { border:0; border-radius:12px; padding:12px; max-width:min(95vw,900px); background:var(--card); color:var(--ink); }
 dialog::backdrop { background:rgba(0,0,0,.7); }
 dialog img { max-width:100%; max-height:75vh; display:block; margin:0 auto; }
+#board { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:10px 0; }
+#board h2 { margin:0 0 2px; font-size:1.05rem; }
+#boardList { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:6px; }
+#boardList li { display:flex; gap:10px; align-items:center; padding:6px 8px; border-radius:8px; }
+#boardList li > span:first-child { flex:1; }
+#boardList li.prize { background:rgba(226,71,123,.1); font-weight:600; }
+#boardList li.me { outline:2px solid var(--brand); }
+#boardList .tag { font-size:.8rem; color:var(--muted); }

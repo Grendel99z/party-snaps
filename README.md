@@ -10,6 +10,7 @@ A tiny shared photo wall for one party — think "Instagram, shrunk to a 2-hour 
   - **One record:** a photo (image + optional caption + who posted it).
   - **One shared action:** add a photo.
   - **One rule:** only signed-in guests can see or add photos. Anyone can add; you can edit the caption of, or delete, only your own.
+- **Leaderboard:** a small board shows each guest and how many photos they have posted. The top 3 win 1st, 2nd and 3rd prize. Ties go to whoever reached that count first. Deleting a photo lowers your count.
 - **Not included on purpose:** likes, comments, follows, feeds, public sharing.
 - **Party lifecycle:** the wall is open for adding photos for 2 hours (`PARTY_HOURS`), then becomes view-only. Guests type any name plus a shared password and party code (defaults: `password` and `123`); the 11th new name is turned away.
 
@@ -46,6 +47,7 @@ Name, code and duration are read only when the database is first created. To sta
 | Join / sign back in | Anyone with the password + party code (max 10 names). Reusing a name signs you back in as that person, so this assumes friends who trust each other |
 | View wall / photo files | Signed-in guests |
 | Add photo | Signed-in guests, while the party is open |
+| See the leaderboard | Signed-in guests |
 | Edit caption / delete | The guest who posted it |
 
 Limits: 8 MB per photo, JPG/PNG/WebP/GIF (type checked by file contents), photos are shrunk to 1600px in the browser before upload. Local/LAN use only — it speaks plain HTTP, so don't expose it to the internet as is.
