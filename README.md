@@ -8,7 +8,7 @@ _Demo: join with the shared password, post photos, and watch the leaderboard cha
 
 ## Product thinking
 
-- **Audience:** the host and up to 10 guests at a single event (e.g. a ROM party). They're in the same room, on their own phones, on the same wifi.
+- **Audience:** the host and up to 10 guests at a single event (a birthday, housewarming, team night). They're in the same room, on their own phones, on the same wifi.
 - **Why it exists:** photos from a party end up scattered across ten camera rolls and a noisy group chat. This gives everyone one private wall to drop photos into and browse, with no app install and no public posting.
 - **Scope (deliberately small):**
   - **One record:** a photo (image + optional caption + who posted it).
@@ -36,7 +36,7 @@ Needs Node 22.5+.
 
 ```powershell
 npm install
-$env:PARTY_NAME = "ROM Party"   # optional; also PARTY_CODE (default 123) and PARTY_PASSWORD (default password)
+$env:PARTY_NAME = "My Party"   # optional (default: Party Snaps); also PARTY_CODE (default 123) and PARTY_PASSWORD (default password)
 npm start
 ```
 

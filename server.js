@@ -40,7 +40,7 @@ if (!db.prepare('SELECT 1 FROM party').get()) {
   const hours = Number(process.env.PARTY_HOURS || 2);
   const code = process.env.PARTY_CODE || '123';
   db.prepare('INSERT INTO party (id, name, code, password, closes_at) VALUES (1, ?, ?, ?, ?)').run(
-    process.env.PARTY_NAME || 'Our Party', code, process.env.PARTY_PASSWORD || 'password', Date.now() + hours * 3600_000);
+    process.env.PARTY_NAME || 'Party Snaps', code, process.env.PARTY_PASSWORD || 'password', Date.now() + hours * 3600_000);
 }
 const party = () => db.prepare('SELECT * FROM party WHERE id = 1').get();
 
