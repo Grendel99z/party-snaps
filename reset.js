@@ -10,7 +10,9 @@ try {
   }
 } catch (err) {
   if (err.code === 'EPERM' || err.code === 'EBUSY') {
-    console.error(`Could not clear ${DATA_DIR}: the party database is in use. Stop the server first (Ctrl+C), then run "npm run reset" again.`);
+    console.error(
+      `Could not clear ${DATA_DIR}: the party database is in use. Stop the server first (Ctrl+C), then run "npm run reset" again.`,
+    );
     process.exit(1);
   }
   throw err;

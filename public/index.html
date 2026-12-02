@@ -1,57 +1,65 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Party Snaps</title>
-<link rel="stylesheet" href="styles.css">
-</head>
-<body>
-<header>
-  <h1 id="partyName">Party Snaps</h1>
-  <div id="who" hidden><span id="whoName"></span> · <button id="logout" class="link">Sign out</button></div>
-</header>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Party Snaps</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header>
+      <h1 id="partyName">Party Snaps</h1>
+      <div id="who" hidden><span id="whoName"></span> · <button id="logout" class="link">Sign out</button></div>
+    </header>
 
-<main>
-  <section id="auth" hidden>
-    <p id="partyInfo" class="muted"></p>
-    <form id="authForm">
-      <label>Your name (any name you like) <input name="name" maxlength="24" autocomplete="off" required></label>
-      <label>Password <input name="password" type="password" autocomplete="off" required></label>
-      <label>Party code <input name="code" maxlength="40" autocapitalize="characters" autocomplete="off" required></label>
-      <button type="submit" id="authBtn">Join the party</button>
-      <p id="authErr" class="err" role="alert"></p>
-    </form>
-  </section>
+    <main>
+      <section id="auth" hidden>
+        <p id="partyInfo" class="muted"></p>
+        <form id="authForm">
+          <label>Your name (any name you like) <input name="name" maxlength="24" autocomplete="off" required /></label>
+          <label>Password <input name="password" type="password" autocomplete="off" required /></label>
+          <label
+            >Party code <input name="code" maxlength="40" autocapitalize="characters" autocomplete="off" required
+          /></label>
+          <button type="submit" id="authBtn">Join the party</button>
+          <p id="authErr" class="err" role="alert"></p>
+        </form>
+      </section>
 
-  <section id="down" hidden>
-    <p class="err">Can't reach the party. Check the wifi, then try again.</p>
-    <button type="button" id="retry">Retry</button>
-  </section>
+      <section id="down" hidden>
+        <p class="err">Can't reach the party. Check the wifi, then try again.</p>
+        <button type="button" id="retry">Retry</button>
+      </section>
 
-  <section id="wall" hidden>
-    <p id="banner" class="muted"></p>
-    <form id="uploadForm">
-      <label class="pick">📷 Add photos<input type="file" id="file" accept="image/*" multiple class="sr-only"></label>
-      <input id="caption" maxlength="140" placeholder="Caption (optional)" aria-label="Caption">
-      <button type="submit" id="postBtn" disabled>Post</button>
-      <span id="fileName" class="muted"></span>
-    </form>
-    <p id="batchHint" class="muted" hidden></p>
-    <p id="uploadMsg" class="muted" role="status" aria-live="polite"></p>
-    <section id="board">
-      <h2>🏆 Leaderboard</h2>
-      <p class="muted">Most photos wins. Top 3 take the prizes!</p>
-      <ol id="boardList"></ol>
-    </section>
-    <p id="wallErr" class="err" role="alert"></p>
-    <p id="offline" class="err" role="status" hidden>Can't reach the party, retrying...</p>
-    <div id="grid" tabindex="-1"></div>
-    <p id="empty" class="muted" hidden>No photos yet — be the first!</p>
-  </section>
-</main>
+      <section id="wall" hidden>
+        <p id="banner" class="muted"></p>
+        <form id="uploadForm">
+          <label class="pick"
+            >📷 Add photos<input type="file" id="file" accept="image/*" multiple class="sr-only"
+          /></label>
+          <input id="caption" maxlength="140" placeholder="Caption (optional)" aria-label="Caption" />
+          <button type="submit" id="postBtn" disabled>Post</button>
+          <span id="fileName" class="muted"></span>
+        </form>
+        <p id="batchHint" class="muted" hidden></p>
+        <p id="uploadMsg" class="muted" role="status" aria-live="polite"></p>
+        <section id="board">
+          <h2>🏆 Leaderboard</h2>
+          <p class="muted">Most photos wins. Top 3 take the prizes!</p>
+          <ol id="boardList"></ol>
+        </section>
+        <p id="wallErr" class="err" role="alert"></p>
+        <p id="offline" class="err" role="status" hidden>Can't reach the party, retrying...</p>
+        <div id="grid" tabindex="-1"></div>
+        <p id="empty" class="muted" hidden>No photos yet — be the first!</p>
+      </section>
+    </main>
 
-<dialog id="viewer"><img id="viewerImg" alt=""><p id="viewerCap"></p><button id="viewerClose">Close</button></dialog>
-<script src="app.js"></script>
-</body>
+    <dialog id="viewer">
+      <img id="viewerImg" alt="" />
+      <p id="viewerCap"></p>
+      <button id="viewerClose">Close</button>
+    </dialog>
+    <script src="app.js"></script>
+  </body>
 </html>
