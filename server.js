@@ -166,16 +166,22 @@ const sniff = (b) =>
   b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? '.png' :
   b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? '.webp' :
   b.subarray(0, 3).toString() === 'GIF' ? '.gif' : null;
-// Re-encode in the same format (all frames kept for GIF/WebP). Output has no EXIF/GPS/XMP:
+// Re-encode in the same format (GIF/WebP keep every frame, up to MAX_FRAMES). Output has no EXIF/GPS/XMP:
 // sharp drops metadata by default, and rotate() bakes EXIF orientation into the pixels.
-// Throws if the bytes do not decode, which the caller turns into a 400.
-const reencode = (buf, ext) => {
-  const img = sharp(buf, { animated: true }).rotate();
-  return ext === '.jpg' ? img.jpeg({ quality: 90 }).toBuffer()
+// limitInputPixels refuses huge images (e.g. a 16000x16000 PNG) before their pixels are decoded.
+// Throws if the bytes do not decode or are too big; the caller decides which errors are a 400.
+const MAX_FRAMES = 200;
+const reencode = async (buf, ext) => {
+  const { pages = 1 } = await sharp(buf, { limitInputPixels: 40_000_000 }).metadata();
+  if (pages > MAX_FRAMES) throw Object.assign(new Error('Too many frames'), { tooManyFrames: true });
+  const img = sharp(buf, { limitInputPixels: 40_000_000, animated: true }).rotate();
+  return ext === '.jpg' ? img.jpeg({ quality: 85 }).toBuffer()
     : ext === '.png' ? img.png().toBuffer()
-    : ext === '.webp' ? img.webp({ quality: 90 }).toBuffer()
+    : ext === '.webp' ? img.webp({ quality: 85 }).toBuffer()
     : img.gif().toBuffer();
 };
+// sharp's messages for input it cannot decode or that exceeds limitInputPixels.
+const BAD_INPUT = /^Input (buffer|image) /;
 
 app.post('/api/photos', requireGuest, async (req, res) => {
   if (Date.now() >= party().closes_at) return res.status(403).json({ error: 'The party is over — the wall is view-only now.' });
@@ -190,7 +196,18 @@ app.post('/api/photos', requireGuest, async (req, res) => {
   const bad = () => res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
   if (!ext) return bad();
   let photo;
-  try { photo = await reencode(req.file.buffer, ext); } catch { return bad(); } // does not decode
+  try {
+    photo = await reencode(req.file.buffer, ext);
+  } catch (err) {
+    console.error('Photo re-encode failed:', err.message);
+    if (err.tooManyFrames) return res.status(400).json({ error: `Animation has more than ${MAX_FRAMES} frames.` });
+    if (err.message === 'Input image exceeds pixel limit') {
+      return res.status(400).json({ error: 'Photo is too big (over 40 megapixels).' });
+    }
+    if (BAD_INPUT.test(err.message)) return bad(); // bytes that do not decode
+    throw err; // anything else is a server problem: the error middleware answers 500
+  }
+  if (photo.length > 8 * 1024 * 1024) return res.status(400).json({ error: 'Photo is over 8 MB.' });
   const body = req.body ?? {};
   const filename = crypto.randomBytes(12).toString('hex') + ext;
   const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')

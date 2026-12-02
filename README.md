@@ -33,7 +33,7 @@ Data model: `party`, `users`, `sessions`, `photos` (see `server.js`).
 
 ## Run it locally
 
-Needs Node 22.5+.
+Needs Node 22.5+. If you already have an older copy, run `npm install` after pulling: `sharp` is a new dependency.
 
 ```powershell
 npm install
