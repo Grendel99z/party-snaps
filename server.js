@@ -3,6 +3,7 @@
 // view the wall or add photos; you can edit/delete only your own.
 import express from 'express';
 import multer from 'multer';
+import sharp from 'sharp';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -162,6 +163,16 @@ const sniff = (b) =>
   b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? '.png' :
   b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? '.webp' :
   b.subarray(0, 3).toString() === 'GIF' ? '.gif' : null;
+// Re-encode in the same format (all frames kept for GIF/WebP). Output has no EXIF/GPS/XMP:
+// sharp drops metadata by default, and rotate() bakes EXIF orientation into the pixels.
+// Throws if the bytes do not decode, which the caller turns into a 400.
+const reencode = (buf, ext) => {
+  const img = sharp(buf, { animated: true }).rotate();
+  return ext === '.jpg' ? img.jpeg({ quality: 90 }).toBuffer()
+    : ext === '.png' ? img.png().toBuffer()
+    : ext === '.webp' ? img.webp({ quality: 90 }).toBuffer()
+    : img.gif().toBuffer();
+};
 
 app.post('/api/photos', requireGuest, async (req, res) => {
   if (Date.now() >= party().closes_at) return res.status(403).json({ error: 'The party is over — the wall is view-only now.' });
@@ -171,13 +182,16 @@ app.post('/api/photos', requireGuest, async (req, res) => {
     return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo is over 8 MB.' : 'Upload failed.' });
   }
   const ext = req.file && sniff(req.file.buffer);
-  if (!ext) return res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
+  const bad = () => res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
+  if (!ext) return bad();
+  let photo;
+  try { photo = await reencode(req.file.buffer, ext); } catch { return bad(); } // does not decode
   const body = req.body ?? {};
   const filename = crypto.randomBytes(12).toString('hex') + ext;
   const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')
     .run(req.user.id, filename, clean(body.caption, 140), Date.now());
   try {
-    fs.writeFileSync(path.join(UPLOADS, filename), req.file.buffer);
+    fs.writeFileSync(path.join(UPLOADS, filename), photo);
   } catch (err) {
     db.prepare('DELETE FROM photos WHERE id = ?').run(Number(lastInsertRowid)); // no row without a file
     throw err;
