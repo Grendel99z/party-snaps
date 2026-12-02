@@ -84,7 +84,7 @@ const app = express();
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-const clean = (s, max) => String(s ?? '').trim().slice(0, max);
+const clean = (s, max) => typeof s === 'string' ? s.trim().slice(0, max) : '';
 
 app.get('/api/party', (req, res) => {
   const p = party();
@@ -95,10 +95,11 @@ app.get('/api/party', (req, res) => {
 // One step for everyone: a name + the shared password + the party code.
 // A new name joins (up to 10 guests); an existing name signs back in.
 app.post('/api/join', throttle, (req, res) => {
-  const name = clean(req.body.name, 24);
+  const body = req.body ?? {};
+  const name = clean(body.name, 24);
   if (!name) return res.status(400).json({ error: 'Please type your name.' });
   const p = party();
-  if (!safeEq(clean(req.body.password, 40), p.password) || !safeEq(clean(req.body.code, 40).toUpperCase(), p.code.toUpperCase()))
+  if (!safeEq(clean(body.password, 40), p.password) || !safeEq(clean(body.code, 40).toUpperCase(), p.code.toUpperCase()))
     return res.status(403).json({ error: 'Wrong password or party code.' });
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -162,18 +163,26 @@ const sniff = (b) =>
   b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? '.webp' :
   b.subarray(0, 3).toString() === 'GIF' ? '.gif' : null;
 
-app.post('/api/photos', requireGuest, (req, res) => {
+app.post('/api/photos', requireGuest, async (req, res) => {
   if (Date.now() >= party().closes_at) return res.status(403).json({ error: 'The party is over — the wall is view-only now.' });
-  upload.single('photo')(req, res, (err) => {
-    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo is over 8 MB.' : 'Upload failed.' });
-    const ext = req.file && sniff(req.file.buffer);
-    if (!ext) return res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
-    const filename = crypto.randomBytes(12).toString('hex') + ext;
+  try {
+    await new Promise((resolve, reject) => upload.single('photo')(req, res, (err) => (err ? reject(err) : resolve())));
+  } catch (err) {
+    return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo is over 8 MB.' : 'Upload failed.' });
+  }
+  const ext = req.file && sniff(req.file.buffer);
+  if (!ext) return res.status(400).json({ error: 'Please choose a JPG, PNG, WebP or GIF image.' });
+  const body = req.body ?? {};
+  const filename = crypto.randomBytes(12).toString('hex') + ext;
+  const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')
+    .run(req.user.id, filename, clean(body.caption, 140), Date.now());
+  try {
     fs.writeFileSync(path.join(UPLOADS, filename), req.file.buffer);
-    const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')
-      .run(req.user.id, filename, clean(req.body.caption, 140), Date.now());
-    res.status(201).json({ id: Number(lastInsertRowid) });
-  });
+  } catch (err) {
+    db.prepare('DELETE FROM photos WHERE id = ?').run(Number(lastInsertRowid)); // no row without a file
+    throw err;
+  }
+  res.status(201).json({ id: Number(lastInsertRowid) });
 });
 
 // Update / Delete: only the person who posted it.
@@ -181,7 +190,7 @@ const own = (req) => db.prepare('SELECT * FROM photos WHERE id = ? AND user_id =
 
 app.patch('/api/photos/:id', requireGuest, (req, res) => {
   if (!own(req)) return res.status(403).json({ error: 'You can only edit your own photos.' });
-  db.prepare('UPDATE photos SET caption = ? WHERE id = ?').run(clean(req.body.caption, 140), Number(req.params.id));
+  db.prepare('UPDATE photos SET caption = ? WHERE id = ?').run(clean((req.body ?? {}).caption, 140), Number(req.params.id));
   res.json({ ok: true });
 });
 
@@ -191,6 +200,14 @@ app.delete('/api/photos/:id', requireGuest, (req, res) => {
   db.prepare('DELETE FROM photos WHERE id = ?').run(p.id);
   fs.rmSync(path.join(UPLOADS, p.filename), { force: true });
   res.json({ ok: true });
+});
+
+// Last stop for anything that throws: log it server-side, send a generic JSON error (no stack trace).
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const client = err.status >= 400 && err.status < 500; // e.g. malformed JSON body
+  if (!client) console.error(err);
+  res.status(client ? err.status : 500).json({ error: client ? 'Bad request.' : 'Something went wrong.' });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
