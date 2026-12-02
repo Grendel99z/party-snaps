@@ -9,17 +9,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { UPLOADS_DIR, DB_PATH } from './config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA = process.env.DATA_DIR || path.join(__dirname, 'data'); // DATA_DIR lets you run a second, separate party
-const UPLOADS = path.join(DATA, 'uploads');
-fs.mkdirSync(UPLOADS, { recursive: true });
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_GUESTS = 10;
 
 // ---------- database ----------
-const db = new DatabaseSync(path.join(DATA, 'party.db'));
+const db = new DatabaseSync(DB_PATH);
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
@@ -39,9 +38,11 @@ db.exec(`
 
 if (!db.prepare('SELECT 1 FROM party').get()) {
   const hours = Number(process.env.PARTY_HOURS || 2);
-  const code = process.env.PARTY_CODE || '123';
+  // Trimmed once here so stray spaces in the host's settings can't lock everyone out.
+  const code = (process.env.PARTY_CODE || '').trim() || '123';
+  const password = (process.env.PARTY_PASSWORD || '').trim() || 'password';
   db.prepare('INSERT INTO party (id, name, code, password, closes_at) VALUES (1, ?, ?, ?, ?)').run(
-    process.env.PARTY_NAME || 'Party Snaps', code, process.env.PARTY_PASSWORD || 'password', Date.now() + hours * 3600_000);
+    process.env.PARTY_NAME || 'Party Snaps', code, password, Date.now() + hours * 3600_000);
 }
 const party = () => db.prepare('SELECT * FROM party WHERE id = 1').get();
 
@@ -102,8 +103,10 @@ app.post('/api/join', throttle, (req, res) => {
   const body = req.body ?? {};
   const name = clean(body.name, 24);
   if (!name) return res.status(400).json({ error: 'Please type your name.' });
+  // Trim the typed values (phone keyboards add trailing spaces); no cut-off. Absurdly long input is just a wrong password.
+  const password = String(body.password ?? ''), code = String(body.code ?? '');
   const p = party();
-  if (!safeEq(clean(body.password, 40), p.password) || !safeEq(clean(body.code, 40).toUpperCase(), p.code.toUpperCase()))
+  if (password.length > 200 || code.length > 200 || !safeEq(password.trim(), p.password) || !safeEq(code.trim().toUpperCase(), p.code.toUpperCase()))
     return res.status(403).json({ error: 'Wrong password or party code.' });
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -138,9 +141,9 @@ app.get('/api/me', requireGuest, (req, res) => res.json(req.user));
 // reached their count first (earliest latest-upload). Top 3 win prizes.
 app.get('/api/leaderboard', requireGuest, (req, res) => {
   const rows = db.prepare(`SELECT u.name, COUNT(p.id) AS photos, MAX(p.created_at) AS lastAt
-      FROM users u JOIN photos p ON p.user_id = u.id GROUP BY u.id
+      FROM users u LEFT JOIN photos p ON p.user_id = u.id GROUP BY u.id
       ORDER BY photos DESC, lastAt ASC, u.name`).all();
-  res.json(rows.map((r, i) => ({ rank: i + 1, name: r.name, photos: r.photos, prize: i < 3 })));
+  res.json(rows.map((r, i) => ({ rank: i + 1, name: r.name, photos: r.photos, prize: i < 3 && r.photos > 0 })));
 });
 
 // Read: every guest sees every photo.
@@ -156,7 +159,7 @@ app.get('/api/photos/:id/file', requireGuest, (req, res) => {
   const p = db.prepare('SELECT filename FROM photos WHERE id = ?').get(Number(req.params.id));
   if (!p) return res.sendStatus(404);
   res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.sendFile(path.join(UPLOADS, p.filename));
+  res.sendFile(path.join(UPLOADS_DIR, p.filename));
 });
 
 // Create: any guest can add a photo, while the party is open.
@@ -213,7 +216,7 @@ app.post('/api/photos', requireGuest, async (req, res) => {
   const { lastInsertRowid } = db.prepare('INSERT INTO photos (user_id, filename, caption, created_at) VALUES (?, ?, ?, ?)')
     .run(req.user.id, filename, clean(body.caption, 140), Date.now());
   try {
-    fs.writeFileSync(path.join(UPLOADS, filename), photo);
+    fs.writeFileSync(path.join(UPLOADS_DIR, filename), photo);
   } catch (err) {
     db.prepare('DELETE FROM photos WHERE id = ?').run(Number(lastInsertRowid)); // no row without a file
     throw err;
@@ -236,7 +239,7 @@ app.delete('/api/photos/:id', requireGuest, (req, res) => {
   const p = own(req);
   if (!p) return res.status(403).json({ error: 'You can only delete your own photos.' });
   db.prepare('DELETE FROM photos WHERE id = ?').run(p.id);
-  fs.rmSync(path.join(UPLOADS, p.filename), { force: true });
+  fs.rmSync(path.join(UPLOADS_DIR, p.filename), { force: true });
   res.json({ ok: true });
 });
 
